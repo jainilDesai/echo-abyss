@@ -6,7 +6,7 @@ export class SdfGrid {
   readonly ny: number;
   readonly nz: number;
   readonly cell: number;
-  readonly data: Float32Array;
+  readonly data: Float32Array<ArrayBuffer>;
 
   constructor(nx: number, ny: number, nz: number, cell: number, data = new Float32Array(nx * ny * nz)) {
     this.nx = nx;

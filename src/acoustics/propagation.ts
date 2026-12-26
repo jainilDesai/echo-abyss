@@ -7,6 +7,8 @@ const SOURCE = -1;
 /** Nodes closer to rock than this are skipped, which also keeps paths from grazing walls. */
 const MIN_CLEARANCE = 0.25;
 
+export const newArrival = (): Arrival => ({ distance: 0, bend: 0, from: [0, 0, 0], gate: SOURCE, gateDistance: 0 });
+
 /** How sound got from the source to a point. */
 export interface Arrival {
   /** Path length through water in metres; Infinity when unreachable. */
@@ -15,6 +17,9 @@ export interface Arrival {
   bend: number;
   /** Where the sound seems to come from: the source, or the last edge it bent around. */
   from: Vec3;
+  /** Grid node of the first edge the path bent around, and the distance to it; -1 when it came straight. */
+  gate: number;
+  gateDistance: number;
 }
 
 /**
@@ -53,7 +58,7 @@ export class PropagationField {
     this.#open = new Uint8Array(n);
     this.#done = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
-      const [x, y, z] = this.#position(i);
+      const [x, y, z] = this.position(i);
       this.#open[i] = grid.sample(x, y, z) > MIN_CLEARANCE ? 1 : 0;
     }
     for (let dz = -1; dz <= 1; dz++)
@@ -63,7 +68,7 @@ export class PropagationField {
             this.#offsets.push({ d: dx + this.nx * (dy + this.ny * dz), dx, dy, dz, len: Math.hypot(dx, dy, dz) * step });
   }
 
-  #position(i: number): Vec3 {
+  position(i: number): Vec3 {
     if (i === SOURCE) return this.source;
     const x = i % this.nx;
     const yz = (i / this.nx) | 0;
@@ -101,7 +106,7 @@ export class PropagationField {
 
       // The route was assumed straight from the parent's edge. If rock is in the way, bend at a neighbour.
       let p = parent[s]!;
-      const pp = this.#position(p);
+      const pp = this.position(p);
       if (!grid.clear(pp[0], pp[1], pp[2], px, py, pz)) {
         let best = Infinity;
         for (const o of this.#offsets) {
@@ -125,7 +130,7 @@ export class PropagationField {
       if (distance[s]! > MAX_PATH) continue;
 
       const base = p === SOURCE ? 0 : distance[p]!;
-      const [ex, ey, ez] = this.#position(p);
+      const [ex, ey, ez] = this.position(p);
       for (const o of this.#offsets) {
         const n = s + o.d;
         if (!open[n] || done[n]) continue;
@@ -143,8 +148,8 @@ export class PropagationField {
   /** Bend on reaching (x, y, z) in a straight line from edge `p`. */
   #bendVia(p: number, x: number, y: number, z: number): number {
     if (p === SOURCE) return 0;
-    const e = this.#position(p);
-    const g = this.#position(this.#parent[p]!);
+    const e = this.position(p);
+    const g = this.position(this.#parent[p]!);
     const ax = e[0] - g[0], ay = e[1] - g[1], az = e[2] - g[2];
     const bx = x - e[0], by = y - e[1], bz = z - e[2];
     const l = Math.sqrt((ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz));
@@ -152,23 +157,26 @@ export class PropagationField {
     return this.#bend[p]! + Math.acos(Math.min(1, Math.max(-1, (ax * bx + ay * by + az * bz) / l)));
   }
 
+  /** The edge, within sight of the source, that a path arriving via edge `p` bent around first. SOURCE if none. */
+  #firstEdge(p: number): number {
+    if (p === SOURCE) return SOURCE;
+    while (this.#parent[p]! !== SOURCE) p = this.#parent[p]!;
+    return p;
+  }
+
   /** How sound arrives at any point in or right beside the water. `out` is reused to avoid garbage. */
   arrival(x: number, y: number, z: number, out: Arrival): Arrival {
     const { step, nx, ny, nz, distance, source } = this;
     const direct = Math.hypot(x - source[0], y - source[1], z - source[2]);
-    if (this.grid.clear(source[0], source[1], source[2], x, y, z)) {
-      out.distance = direct;
-      out.bend = 0;
-      out.from = source;
-      return out;
-    }
     const ix = Math.floor(x / step), iy = Math.floor(y / step), iz = Math.floor(z / step);
-    let best = Infinity, node = -2;
+    let best = Infinity, node = -2, known = 0, lit = 0;
     for (let k = 0; k < 8; k++) {
       const jx = ix + (k & 1), jy = iy + ((k >> 1) & 1), jz = iz + (k >> 2);
       if (jx < 0 || jy < 0 || jz < 0 || jx >= nx || jy >= ny || jz >= nz) continue;
       const n = jx + nx * (jy + ny * jz);
       if (!this.#done[n]) continue;
+      known++;
+      if (this.#parent[n] === SOURCE) lit++;
       const px = jx * step, py = jy * step, pz = jz * step;
       const d = distance[n]! + Math.hypot(px - x, py - y, pz - z);
       if (d < best && this.grid.clear(px, py, pz, x, y, z)) {
@@ -176,20 +184,31 @@ export class PropagationField {
         node = n;
       }
     }
+    // Skip the long ray when neighbouring nodes were reached but none of them sees the source.
+    if ((lit || !known || direct < 2 * step) && this.grid.clear(source[0], source[1], source[2], x, y, z)) {
+      out.distance = direct;
+      out.bend = 0;
+      out.from = source;
+      out.gate = SOURCE;
+      return out;
+    }
     if (node === -2) {
       out.distance = Infinity;
       out.bend = 0;
       out.from = source;
+      out.gate = SOURCE;
       return out;
     }
     // Continue straight from the edge that lit the nearest node; if that is the source itself, this
     // point is in its shadow, so the node is the edge.
     let edge = this.#parent[node]!;
     if (edge === SOURCE) edge = node;
-    const e = this.#position(edge);
+    const e = this.position(edge);
     out.distance = Math.max(direct, distance[edge]! + Math.hypot(x - e[0], y - e[1], z - e[2]));
     out.bend = this.#bendVia(edge, x, y, z);
     out.from = e;
+    out.gate = this.#firstEdge(edge);
+    out.gateDistance = distance[out.gate]!;
     return out;
   }
 }

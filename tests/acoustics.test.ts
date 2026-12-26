@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { lightPoints, traceEchoes } from '../src/acoustics/echoes.ts';
-import { PropagationField } from '../src/acoustics/propagation.ts';
+import { newArrival, PropagationField } from '../src/acoustics/propagation.ts';
 import { bandAmplitude, SOUND_SPEED } from '../src/acoustics/tuning.ts';
 import type { AcousticEvent, Vec3 } from '../src/acoustics/types.ts';
 import { prototypeCave } from '../src/world/cave.ts';
@@ -11,7 +11,7 @@ const box = (p: Vec3, c: Vec3, h: Vec3) => Math.min(...p.map((v, i) => h[i]! - M
 const field = (grid: SdfGrid, source: Vec3) => {
   const f = new PropagationField(grid);
   f.compute(source);
-  return (p: Vec3) => f.arrival(...p, { distance: 0, bend: 0, from: [0, 0, 0] });
+  return (p: Vec3) => f.arrival(...p, newArrival());
 };
 const event = (position: Vec3): AcousticEvent => ({
   id: 1, source: 'test', kind: 'voice', position, startTime: 0, duration: 0.2, intensity: 1, bands: [1, 1, 1], pitch: 0,
@@ -103,6 +103,31 @@ describe('echoes', () => {
   });
 });
 
+describe('openings', () => {
+  const lookIn = (grid: SdfGrid, from: Vec3, bands: [number, number, number]) => {
+    const f = new PropagationField(grid), mesh = meshCave(grid);
+    f.compute(from);
+    return lightPoints({ ...event(from), bands }, f, f, mesh.positions, mesh.normals, new Float32Array((mesh.positions.length / 3) * 4));
+  };
+
+  test('a plain room has none', () => expect(lookIn(room, [20, 6, 10], [1, 0, 0])).toEqual([]));
+
+  test('the corner of an L-tunnel is one, and a low sound finds it far better than a high one', () => {
+    const strongest = (bands: [number, number, number]) => lookIn(lTunnel, [4, 4, 4], bands)[0]!;
+    const low = strongest([1, 0, 0]);
+    expect(Math.hypot(low.position[0] - 22, low.position[2] - 6)).toBeLessThan(4);
+    expect(low.delay).toBeGreaterThan((2 * 16) / SOUND_SPEED);
+    expect(low.gains[0]).toBeGreaterThan(strongest([0, 0, 1]).gains[2] * 5);
+  });
+
+  test('from the first chamber the strongest is the hidden passage', () => {
+    const { grid, spawn } = prototypeCave(1);
+    const [x, , z] = lookIn(grid, spawn, [1, 0, 0])[0]!.position;
+    expect(x).toBeGreaterThan(33);
+    expect(Math.abs(z - 20)).toBeLessThan(4);
+  });
+});
+
 describe('prototype cave', () => {
   const run = (seed: number) => {
     const cave = prototypeCave(seed);
@@ -119,13 +144,26 @@ describe('prototype cave', () => {
     const again = run(7);
     expect(Buffer.from(again.out.buffer).equals(Buffer.from(one.out.buffer))).toBe(true);
     expect(again.mesh.indices).toEqual(one.mesh.indices);
-    expect(run(8).out.length === one.out.length && run(8).out.every((v, i) => v === one.out[i])).toBe(false);
+    expect(Buffer.from(run(8).out.buffer).equals(Buffer.from(one.out.buffer))).toBe(false);
   });
 
   test('the hidden chamber is reachable but bent out of sight', () => {
-    const a = one.f.arrival(...one.cave.goal, { distance: 0, bend: 0, from: [0, 0, 0] });
+    const a = one.f.arrival(...one.cave.goal, newArrival());
     expect(a.distance).toBeLessThan(120);
     expect(a.bend).toBeGreaterThan(1);
+  });
+
+  test('sound leaves no false holes in rock beside open water', () => {
+    let holes = 0, beside = 0;
+    for (let i = 0; i < one.out.length / 4; i++) {
+      const [x, y, z] = [0, 1, 2].map((k) => one.mesh.positions[i * 3 + k]! + one.mesh.normals[i * 3 + k]! * 1.5) as Vec3;
+      if (one.cave.grid.sample(x, y, z) < 0.8) continue;
+      if (one.f.arrival(x, y, z, newArrival()).distance === Infinity) continue;
+      beside++;
+      if (one.out[i * 4 + 1] === 0) holes++;
+    }
+    expect(beside).toBeGreaterThan(10_000);
+    expect(holes / beside).toBeLessThan(0.001);
   });
 
   test('a low sound lights far more of the passage around the corner than a high one', () => {

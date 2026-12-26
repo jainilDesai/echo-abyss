@@ -31,6 +31,30 @@ function capsule(x: number, y: number, z: number, a: Vec3, b: Vec3, r: number): 
   return r - Math.hypot(px - bx * t, py - by * t, pz - bz * t);
 }
 
+/** Noise can pinch off islands of rock. Flood from the solid border and turn anything unconnected to water. */
+function dropFloatingRock(grid: SdfGrid): void {
+  const { nx, ny, nz, data } = grid;
+  const held = new Uint8Array(data.length);
+  const stack = [0];
+  held[0] = 1;
+  while (stack.length) {
+    const i = stack.pop()!;
+    const x = i % nx, y = ((i / nx) | 0) % ny, z = (i / (nx * ny)) | 0;
+    const visit = (n: number, inside: boolean) => {
+      if (!inside || held[n] || data[n]! > 0) return;
+      held[n] = 1;
+      stack.push(n);
+    };
+    visit(i - 1, x > 0);
+    visit(i + 1, x < nx - 1);
+    visit(i - nx, y > 0);
+    visit(i + nx, y < ny - 1);
+    visit(i - nx * ny, z > 0);
+    visit(i + nx * ny, z < nz - 1);
+  }
+  for (let i = 0; i < data.length; i++) if (data[i]! <= 0 && !held[i]) data[i] = grid.cell;
+}
+
 /** The prototype cave: one chamber, a passage that turns a right angle, and a chamber hidden beyond it. */
 export function prototypeCave(seed: number): Cave {
   const noise = valueNoise(seed);
@@ -61,9 +85,11 @@ export function prototypeCave(seed: number): Cave {
       const h = s.fromTop ? 31 - y : y - 5;
       if (h < s.len) d = Math.min(d, Math.hypot(x - s.x, z - s.z) - s.r * (1 - h / s.len) * 1.4);
     }
-    return d + noise(x * 0.16, y * 0.2, z * 0.16) * 1.1 + noise(x * 0.45, y * 0.55, z * 0.45) * 0.45 +
-      noise(x * 1.1, y * 1.3, z * 1.1) * 0.16;
+    return d + noise(x * 0.16, y * 0.2, z * 0.16) * 1.3 + noise(x * 0.42, y * 0.6, z * 0.42) * 0.75 +
+      noise(x * 1.0, y * 1.3, z * 1.0) * 0.25;
   };
 
-  return { grid: SdfGrid.from(water, SIZE, CELL), spawn: [18, 16, 28], goal: hidden };
+  const grid = SdfGrid.from(water, SIZE, CELL);
+  dropFloatingRock(grid);
+  return { grid, spawn: [9, 13, 24], goal: hidden };
 }

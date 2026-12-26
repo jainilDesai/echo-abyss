@@ -1,5 +1,6 @@
 import type { SdfGrid } from '../world/sdf-grid.ts';
-import type { Arrival, PropagationField } from './propagation.ts';
+import { OpeningFinder, type Opening } from './openings.ts';
+import { newArrival, type PropagationField } from './propagation.ts';
 import { DIFFUSE, ROCK_REFLECTION, SOUND_SPEED, SPREAD_DISTANCE, ABSORPTION, bandAmplitude } from './tuning.ts';
 import type { AcousticEvent, Bands, EchoTap, Reverb, Vec3 } from './types.ts';
 
@@ -9,7 +10,7 @@ const MAX_TAPS = 10;
 /** Echoes closer together than this fuse in the ear, so they share one tap. */
 const TAP_WINDOW = 0.045;
 
-/** The echo of `event` off each surface point, as (delay s, low, mid, high) per point. */
+/** The echo of `event` off each surface point, as (delay s, low, mid, high) per point. Returns the openings found. */
 export function lightPoints(
   event: AcousticEvent,
   outward: PropagationField,
@@ -17,17 +18,23 @@ export function lightPoints(
   positions: Float32Array,
   normals: Float32Array,
   out: Float32Array,
-  start = 0,
-  end = positions.length / 3,
-): void {
-  const a: Arrival = { distance: 0, bend: 0, from: [0, 0, 0] };
-  const b: Arrival = { distance: 0, bend: 0, from: [0, 0, 0] };
-  for (let i = start; i < end; i++) {
+): Opening[] {
+  const openings = new OpeningFinder();
+  const a = newArrival();
+  const b = newArrival();
+  for (let i = 0; i < positions.length / 3; i++) {
     const nx = normals[i * 3]!, ny = normals[i * 3 + 1]!, nz = normals[i * 3 + 2]!;
     // Points in open water have no normal; surface points are tested from just off the rock.
     const isRock = nx !== 0 || ny !== 0 || nz !== 0;
-    const x = positions[i * 3]! + nx * 0.3, y = positions[i * 3 + 1]! + ny * 0.3, z = positions[i * 3 + 2]! + nz * 0.3;
-    outward.arrival(x, y, z, a);
+    let x = 0, y = 0, z = 0;
+    // In a hollow, 0.3 m out can still be cut off from every node; look again from further into the water.
+    for (const off of [0.3, 0.8, 1.3]) {
+      x = positions[i * 3]! + nx * off;
+      y = positions[i * 3 + 1]! + ny * off;
+      z = positions[i * 3 + 2]! + nz * off;
+      outward.arrival(x, y, z, a);
+      if (a.distance !== Infinity || !isRock) break;
+    }
     if (a.distance === Infinity) {
       out.fill(0, i * 4, i * 4 + 4);
       continue;
@@ -37,6 +44,7 @@ export function lightPoints(
       out.fill(0, i * 4, i * 4 + 4);
       continue;
     }
+    if (isRock) openings.add(back, r);
     let facing = 1;
     if (isRock) {
       const dx = a.from[0] - x, dy = a.from[1] - y, dz = a.from[2] - z;
@@ -50,6 +58,7 @@ export function lightPoints(
         bandAmplitude(band, a.distance, a.bend) * bandAmplitude(band, r.distance, r.bend);
     }
   }
+  return openings.finish(back, event);
 }
 
 /** Bounce rays around the cave to find the discrete echoes and the reverberation a listener hears. */
@@ -59,7 +68,7 @@ export function traceEchoes(
   back: PropagationField,
 ): { taps: EchoTap[]; reverb: Reverb } {
   const bins = new Map<number, { energy: number; gains: Bands; weight: number; delay: number; dir: Vec3 }>();
-  const arrival: Arrival = { distance: 0, bend: 0, from: [0, 0, 0] };
+  const arrival = newArrival();
   const listener = back.source;
   let free = 0, hits = 0;
 

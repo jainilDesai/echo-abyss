@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Echo Abyss</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/ui/style.css" />
+  </head>
+  <body>
+    <canvas id="view" aria-label="Echo Abyss"></canvas>
+    <main id="title">
+      <h1>Echo Abyss</h1>
+      <p class="tagline">The darkness is your world. Sound is your vision.</p>
+      <p id="status" role="status">Carving the cave…</p>
+      <div id="choices" hidden>
+        <button id="with-mic">Play with microphone</button>
+        <button id="with-keys">Play with keyboard only</button>
+        <p class="note">
+          Hum, whistle, clap or speak, and the cave answers. Your sound is measured on this Mac and thrown away at once:
+          never recorded, never sent anywhere. Headphones are strongly recommended.
+        </p>
+        <dl>
+          <div><dt>W A S D</dt><dd>swim</dd></div>
+          <div><dt>Q E</dt><dd>sink, rise</dd></div>
+          <div><dt>Mouse or arrows</dt><dd>look</dd></div>
+          <div><dt>Space</dt><dd>call; hold to sustain</dd></div>
+          <div><dt>1 2 3</dt><dd>low, mid, high call</dd></div>
+          <div><dt>R F or wheel</dt><dd>louder, softer</dd></div>
+          <div><dt>C</dt><dd>clap</dd></div>
+        </dl>
+      </div>
+    </main>
+    <div id="hud" hidden>
+      <div id="meter" aria-hidden="true"><i id="level"></i><b id="threshold"></b></div>
+      <span id="heard"></span>
+    </div>
+    <pre id="debug" hidden></pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

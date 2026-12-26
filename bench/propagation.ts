@@ -1,7 +1,7 @@
 // Compares candidate propagation methods on the prototype cave. Run: npm run bench
 import { MinHeap } from '../src/acoustics/heap.ts';
 import { lightPoints, traceEchoes } from '../src/acoustics/echoes.ts';
-import { PropagationField } from '../src/acoustics/propagation.ts';
+import { newArrival, PropagationField } from '../src/acoustics/propagation.ts';
 import type { AcousticEvent, Vec3 } from '../src/acoustics/types.ts';
 import { prototypeCave } from '../src/world/cave.ts';
 import { meshCave } from '../src/world/mesher.ts';
@@ -73,7 +73,7 @@ const from: Vec3 = [4, 4, 4], to: Vec3 = [24, 4, 24];
 const truth = Math.hypot(18, 2) + Math.hypot(2, 18);
 const field = new PropagationField(L);
 field.compute(from);
-const a = field.arrival(...to, { distance: 0, bend: 0, from: [0, 0, 0] });
+const a = field.arrival(...to, newArrival());
 console.log(`L-tunnel path length, truth ${truth.toFixed(2)} m`);
 console.log(`  any-angle ${a.distance.toFixed(2)}  bend ${((a.bend * 180) / Math.PI).toFixed(0)} deg`);
 console.log(`  fmm       ${solve(L, 1, from, 'fmm')(to).toFixed(2)}`);
